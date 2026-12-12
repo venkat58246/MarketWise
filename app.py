@@ -197,81 +197,129 @@ def build_features(data):
 def train_and_evaluate(data):
     featured = build_features(data)
 
-    if len(featured) < 30:
-        return None, None, "Not enough historical records. Add more daily prices."
+    # Check whether enough data is available
+    if featured.empty or len(featured) < 30:
+        return None, None, "Not enough historical records."
 
-    unique_dates = np.array(sorted(featured["date"].unique()))
+    # Check required feature columns
+    missing_columns = [
+        col for col in FEATURE_COLUMNS
+        if col not in featured.columns
+    ]
+
+    if missing_columns:
+        return None, None, f"Missing columns: {missing_columns}"
+
+    if "price" not in featured.columns:
+        return None, None, "Target price column is missing."
+
+    # Sort dates for chronological splitting
+    unique_dates = np.array(
+        sorted(featured["date"].unique())
+    )
+
     split_at = int(len(unique_dates) * 0.8)
 
     if split_at <= 0 or split_at >= len(unique_dates):
-        return None, None, "Not enough dates for a time-based test."
+        return None, None, "Not enough dates for testing."
 
     cutoff = unique_dates[split_at]
-    train = featured[featured["date"] < cutoff]
-    if not all(col in featured.columns for col in FEATURE_COLUMNS):
-    return None, None, "Required ML feature columns are missing."
 
-if "price" not in featured.columns:
-    return None, None, "Target price column is missing."
+    train = featured[featured["date"] < cutoff]
     test = featured[featured["date"] >= cutoff]
 
     if train.empty or test.empty:
-        return None, None, "Could not create training and testing sets."
+        return None, None, "Training or testing data is empty."
 
+    # Preprocessing
     preprocessor = ColumnTransformer(
         transformers=[
-            ("categories",
-             OneHotEncoder(handle_unknown="ignore"),
-             ["product", "market"])
+            (
+                "categories",
+                OneHotEncoder(handle_unknown="ignore"),
+                ["product", "market"]
+            )
         ],
         remainder="passthrough"
     )
 
+    # Create model
     model = Pipeline([
         ("preprocessor", preprocessor),
-        ("regressor", RandomForestRegressor(
-            n_estimators=200,
-            max_depth=10,
-            min_samples_leaf=2,
-            random_state=42
-        ))
+        (
+            "regressor",
+            RandomForestRegressor(
+                n_estimators=200,
+                max_depth=10,
+                min_samples_leaf=2,
+                random_state=42
+            )
+        )
     ])
 
-    model.fit(train[FEATURE_COLUMNS], train["price"])
-    model.fit(train[FEATURE_COLUMNS], train["price"])
-    predictions = model.predict(test[FEATURE_COLUMNS])
+    # Train model once
+    model.fit(
+        train[FEATURE_COLUMNS],
+        train["price"]
+    )
 
+    # Predict test data
+    predictions = model.predict(
+        test[FEATURE_COLUMNS]
+    )
+
+    # Calculate evaluation metrics
     metrics = {
-        "MAE": mean_absolute_error(test["price"], predictions),
-        "RMSE": np.sqrt(mean_squared_error(test["price"], predictions)),
-        "R2": r2_score(test["price"], predictions),
+        "MAE": mean_absolute_error(
+            test["price"], predictions
+        ),
+        "RMSE": np.sqrt(
+            mean_squared_error(test["price"], predictions)
+        ),
+        "R2": r2_score(
+            test["price"], predictions
+        ),
         "baseline_MAE": mean_absolute_error(
             test["price"], test["lag_1"]
         )
     }
 
-    # Train final model on all available historical feature rows.
+    # Train final model using all available data
     final_model = Pipeline([
-        ("preprocessor", ColumnTransformer(
-            transformers=[
-                ("categories",
-                 OneHotEncoder(handle_unknown="ignore"),
-                 ["product", "market"])
-            ],
-            remainder="passthrough"
-        )),
-        ("regressor", RandomForestRegressor(
-            n_estimators=200,
-            max_depth=10,
-            min_samples_leaf=2,
-            random_state=42
-        ))
+        (
+            "preprocessor",
+            ColumnTransformer(
+                transformers=[
+                    (
+                        "categories",
+                        OneHotEncoder(handle_unknown="ignore"),
+                        ["product", "market"]
+                    )
+                ],
+                remainder="passthrough"
+            )
+        ),
+        (
+            "regressor",
+            RandomForestRegressor(
+                n_estimators=200,
+                max_depth=10,
+                min_samples_leaf=2,
+                random_state=42
+            )
+        )
     ])
-    final_model.fit(featured[FEATURE_COLUMNS], featured["price"])
 
+    final_model.fit(
+        featured[FEATURE_COLUMNS],
+        featured["price"]
+    )
+
+    # Store actual and predicted values
     evaluation_rows = test[
         ["date", "product", "market", "price", "lag_1"]
     ].copy()
+
     evaluation_rows["predicted_price"] = predictions
 
     return final_model, (metrics, evaluation_rows), None
