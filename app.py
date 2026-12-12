@@ -147,45 +147,49 @@ def build_features(data):
         return pd.DataFrame()
 
     work = data.copy()
-    work["date"] = pd.to_datetime(work["date"])
 
+    # Ensure required source columns exist
+    required = ["product", "market", "date", "price"]
+    missing = [col for col in required if col not in work.columns]
+
+    if missing:
+        raise ValueError(
+            f"Dataset is missing required columns: {missing}"
+        )
+
+    work["date"] = pd.to_datetime(work["date"])
+    work["price"] = pd.to_numeric(work["price"], errors="coerce")
+
+    work = work.dropna(subset=required)
     work = work.sort_values(
         ["product", "market", "date"]
     ).reset_index(drop=True)
 
-    # Group historical prices by product and market
     grouped = work.groupby(
         ["product", "market"],
         sort=False
     )
 
-    # Previous price features
     work["lag_1"] = grouped["price"].shift(1)
     work["lag_2"] = grouped["price"].shift(2)
     work["lag_3"] = grouped["price"].shift(3)
     work["lag_7"] = grouped["price"].shift(7)
 
-    # Rolling average features
-    work["rolling_mean_3"] = (
-        grouped["price"]
-        .transform(lambda s: s.shift(1).rolling(3).mean())
+    work["rolling_mean_3"] = grouped["price"].transform(
+        lambda s: s.shift(1).rolling(3).mean()
     )
 
-    work["rolling_mean_7"] = (
-        grouped["price"]
-        .transform(lambda s: s.shift(1).rolling(7).mean())
+    work["rolling_mean_7"] = grouped["price"].transform(
+        lambda s: s.shift(1).rolling(7).mean()
     )
 
-    work["rolling_std_7"] = (
-        grouped["price"]
-        .transform(lambda s: s.shift(1).rolling(7).std())
+    work["rolling_std_7"] = grouped["price"].transform(
+        lambda s: s.shift(1).rolling(7).std()
     )
 
-    # Date features
     work["day_of_week"] = work["date"].dt.dayofweek
     work["month"] = work["date"].dt.month
 
-    # Remove rows with missing feature values
     featured = work.dropna().reset_index(drop=True)
 
     return featured
@@ -204,6 +208,11 @@ def train_and_evaluate(data):
 
     cutoff = unique_dates[split_at]
     train = featured[featured["date"] < cutoff]
+    if not all(col in featured.columns for col in FEATURE_COLUMNS):
+    return None, None, "Required ML feature columns are missing."
+
+if "price" not in featured.columns:
+    return None, None, "Target price column is missing."
     test = featured[featured["date"] >= cutoff]
 
     if train.empty or test.empty:
@@ -229,7 +238,7 @@ def train_and_evaluate(data):
     ])
 
     model.fit(train[FEATURE_COLUMNS], train["price"])
-    
+    model.fit(train[FEATURE_COLUMNS], train["price"])
     predictions = model.predict(test[FEATURE_COLUMNS])
 
     metrics = {
