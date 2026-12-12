@@ -257,6 +257,17 @@ def train_and_evaluate(data):
         )
     ])
 
+   # DEBUGGING CODE - ADD HERE
+    st.write("Available columns:", list(train.columns))
+    st.write("Required columns:", FEATURE_COLUMNS)
+
+    missing = [
+        col for col in FEATURE_COLUMNS
+        if col not in train.columns
+    ]
+
+    st.write("Missing columns:", missing)
+
     # Train model once
     model.fit(
         train[FEATURE_COLUMNS],
