@@ -148,28 +148,46 @@ def build_features(data):
 
     work = data.copy()
     work["date"] = pd.to_datetime(work["date"])
-    work = work.sort_values(["product", "market", "date"])
 
-    def add_group_features(group):
-        group = group.copy()
-        previous = group["price"].shift(1)
-        group["lag_1"] = previous
-        group["lag_2"] = group["price"].shift(2)
-        group["lag_3"] = group["price"].shift(3)
-        group["lag_7"] = group["price"].shift(7)
-        group["rolling_mean_3"] = previous.rolling(3).mean()
-        group["rolling_mean_7"] = previous.rolling(7).mean()
-        group["rolling_std_7"] = previous.rolling(7).std()
-        group["day_of_week"] = group["date"].dt.dayofweek
-        group["month"] = group["date"].dt.month
-        return group
+    work = work.sort_values(
+        ["product", "market", "date"]
+    ).reset_index(drop=True)
 
-    featured = (
-        work.groupby(["product", "market"], group_keys=False)
-        .apply(add_group_features)
-        .dropna()
-        .reset_index(drop=True)
+    # Group historical prices by product and market
+    grouped = work.groupby(
+        ["product", "market"],
+        sort=False
     )
+
+    # Previous price features
+    work["lag_1"] = grouped["price"].shift(1)
+    work["lag_2"] = grouped["price"].shift(2)
+    work["lag_3"] = grouped["price"].shift(3)
+    work["lag_7"] = grouped["price"].shift(7)
+
+    # Rolling average features
+    work["rolling_mean_3"] = (
+        grouped["price"]
+        .transform(lambda s: s.shift(1).rolling(3).mean())
+    )
+
+    work["rolling_mean_7"] = (
+        grouped["price"]
+        .transform(lambda s: s.shift(1).rolling(7).mean())
+    )
+
+    work["rolling_std_7"] = (
+        grouped["price"]
+        .transform(lambda s: s.shift(1).rolling(7).std())
+    )
+
+    # Date features
+    work["day_of_week"] = work["date"].dt.dayofweek
+    work["month"] = work["date"].dt.month
+
+    # Remove rows with missing feature values
+    featured = work.dropna().reset_index(drop=True)
+
     return featured
 
 def train_and_evaluate(data):
@@ -211,6 +229,7 @@ def train_and_evaluate(data):
     ])
 
     model.fit(train[FEATURE_COLUMNS], train["price"])
+    
     predictions = model.predict(test[FEATURE_COLUMNS])
 
     metrics = {
